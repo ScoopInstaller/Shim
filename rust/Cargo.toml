@@ -13,7 +13,7 @@ name = "shim"
 path = "shim.rs"
 
 [dependencies.windows-sys]
-version = "0.61"
+version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_Security",
