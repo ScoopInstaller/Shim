@@ -1,64 +1,109 @@
-# Scoop Shim Specification
+# Scoop Shim
 
-**Status:** Normative.
-**Spec-Version:** 1.2
-**Normative language:** The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are to be interpreted as described in RFC 2119.
+<table>
+<tbody>
+  <tr><td><b>Status</b></td><td>Normative</td></tr>
+  <tr><td><b>Authors</b></td><td>Hsiao-nan Cheung (@niheaven), Chawye Hsu (@chawyehsu)</td></tr>
+  <tr><td><b>Spec-Version</b></td><td>1.2</td></tr>
+  <tr><td><b>Created</b></td><td>Nov 9, 2026</td></tr>
+  <tr><td><b>Updated</b></td><td>Dec 24, 2026</td></tr>
+</tbody>
+</table>
 
-## 1. Scope
+## Abstract
 
-This document defines the observable behavior of a Scoop shim on Windows. A shim is an executable that reads a paired `<name>.shim` file, launches the executable named by that file, waits for it, and exits with its status.
+This document describes and standardizes Scoop Shim, a key subsystem of Scoop, a command-line installer for Windows.
 
-This document does not define:
+## Motivation
 
-- Scoop's package-manager policy or when Scoop creates a shim;
+As Scoop has continued to evolve, the approach to shims has progressed from the initial `.ps1` PowerShell script-based shims to C#-based binary shims, and subsequently to support for shims developed in a variety of programming languages and even external implementations.
+
+The shift from a single owned implementation to multiple implementations increases complexity of the system, necessitating consensus.
+
+This document aims to describe and standardize the system through a formal, language-agnostic protocol, thereby enabling consistently observable behavior and interoperability across different implementations.
+
+## Editorial guidelines
+
+### Style
+
+This specification follows a consistent style for headings, lists. All headings are title-case capitalized. Lists use `-` for unordered items.
+
+### Versioning
+
+This document has versioning semantics. **Spec-Version** is a `MAJOR.MINOR` version indicating the current active version of the specification. A major version bump indicates an incompatible change, while a minor version bump indicates an additive change. Editorial changes do not change the version of the specification.
+
+### Workflow
+
+The editorial workflow for this document involves proposing changes, discussing them, reaching consensus among the authors and stakeholders, and finalizing them. Changes that affect the normative behavior require careful consideration and may trigger a version bump according to the rules outlined in the Versioning section.
+
+When a nascent idea emerges, initiate a discussion by opening a new GitHub issue. As the idea matures, submit a pull request proposing the changes, which will then undergo stakeholder review and further refinement. Once merged, the proposal moves into the implementation phase.
+
+## Specification
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
+
+### Glossary
+
+- **Shim:** A binary executable that acts as a launcher for another executable, reads and behaves according to its paired shim configuration data.
+- **Shim name:** The base name of the shim, that is, the filename with the executable extension removed if present.
+- **Shim configuration data:** The structured information that describes how the shim should behave, stored in a configuration file beside the shim.
+- **Pair:** The relationship between a shim and its corresponding configuration data. A shim named `name` and its paired `<name>.shim` file together constitute a pair.
+- **Shim Provisioner:** The component or utility responsible for generating, updating, and removing shims and their paired configuration data.
+- **Shim Inspector:** The component or utility responsible for querying and validating shims and their paired configuration data without modifying them.
+- **Shim Orchestrator:** The component or utility containing both the Shim Provisioner and the Shim Inspector, responsible for the full lifecycle and governance of shims, including creation, configuration, inspection and deletion of shims and their paired configuration data. For example, Scoop (or its shim subsystem) acts as the Shim Orchestrator.
+- **Field:** A key-value pair in the shim configuration data.
+- **Implementation:** The specific details of how a shim is realized in code, including its internal logic, data structures, and interactions with the operating system.
+
+### 1. Scope
+
+This specification defines standardized observable behaviors of a shim, it does not define:
+
+- How or when Scoop or Shim orchestrators generate or manage shims;
 - an implementation language, build system, binary size, or source layout;
-- the exact wording of diagnostics;
-- behavior of a `.shim` file outside the fields defined here.
+- behavior in response to fields not defined in this specification;
+- the exact wording of diagnostics.
 
-A **producer** is a program that writes `.shim` files. A **consumer** is a program that reads the shim's self-description. Scoop may act as both.
+### 2. Required behaviors
 
-**Versioning.** `Spec-Version` is a `MAJOR.MINOR` version. Bump the major for an incompatible change to required behavior or the self-description format; bump the minor for an additive contract change, including a new optional `Features` token. Editorial changes do not change the version. External implementations SHOULD state the `Spec-Version` they target.
+The behaviors described in this section are mandatory for any shim implementation that claims compliance with this specification.
 
-## 2. Part 1 -- Required behavior
+#### 2.1 Identity and pairing
 
-### 2.1 Identity and pairing
+A shim reads its configuration data from the paired `.shim` file:
 
-A shim reads its configuration from a file beside it:
+- determine its own **shim name**;
+- append `.shim` to the shim name to form the paired configuration file name.
 
-- take the executable's own path;
-- replace the extension of the final path component with `.shim`;
-- if the final component has no dot, append `.shim`.
-
-A dot in a parent directory is not an extension. The executable's base name, with its extension removed, is the **shim name**.
+If the paired `.shim` does not exist, the shim MUST report a diagnostic to stderr and terminate with exit code 1. Any other open or read failure MUST also be reported and exit 1.
 
 The canonical tool executable is `shim.exe`; only this name reserves arguments (§2.6). A shim renamed to `<command>.exe` passes every argument to the target.
 
-If the paired `.shim` does not exist, the shim MUST report a diagnostic to stderr and exit 1 without starting a target. Any other open or read failure MUST also be reported and exit 1.
+#### 2.2 File encoding and syntax
 
-### 2.2 File encoding and syntax
-
-The `.shim` file MUST be read as UTF-8, with or without a UTF-8 BOM. ASCII is valid UTF-8. Line endings may be LF or CRLF.
+The `.shim` configuration file MUST be saved and read as UTF-8, with or without a UTF-8 BOM. ASCII is valid UTF-8. Line endings SHALL be LF or CRLF.
 
 Each line is one of:
 
-- **blank** -- only whitespace; ignored;
-- **comment** -- the first non-whitespace characters are `#`, `;`, or `//`; ignored;
-- **field** -- `key = value`, where the separator is the first `=`; the key is trimmed of surrounding whitespace and the value of leading whitespace;
-- **malformed** -- anything else.
+- **blank**: only whitespace;
+- **comment**: the first non-whitespace characters are `#`, `;`, or `//`;
+- **field**: `key = value`, where the separator is the first `=`; the key is trimmed of surrounding whitespace and the value of leading whitespace; the line is right-trimmed before it is split, so a value cannot end in whitespace.
+- **malformed**: anything else.
 
-Whitespace for these rules is the Unicode White_Space set, not a locale-dependent whitespace table.
+Whitespace for these rules is the Unicode `White_Space` set, not a locale-dependent whitespace table.
 
-The line is right-trimmed before it is split, so a value cannot end in whitespace.
+Blank and comment lines are ignored.
 
-A field line with no key (`= value`) is malformed. A malformed line is fatal: the shim MUST report it, exit 1, and MUST NOT start the target.
+A field line with no key (`= value`) is also malformed. Any malformed line is fatal: the shim MUST report it and terminate with exit code 1.
 
-A non-fatal line error -- invalid UTF-8, a bare `env:`/`env?:`/`env!:` when the feature is advertised, or a platform-rejected variable -- MUST be reported and that line skipped; the rest of the file loads and the target still starts.
+A non-fatal line error: invalid UTF-8, a bare `env:`/`env?:`/`env!:` when the feature is advertised, or a platform-rejected variable, MUST be reported and that line skipped; the rest of the configuration file reads and the shim continues to behave.
 
-Field names are matched ASCII case-insensitively. `args` appends in file order; every scalar key takes its last value.
+Field keys are matched ASCII case-insensitively.
 
-### 2.3 Required fields
+#### 2.3 Required fields
 
-#### `path`
+The fields defined below are required to have support in a shim implementation.
+
+##### `path`
 
 `path` is required and names the target executable.
 
@@ -66,17 +111,18 @@ Field names are matched ASCII case-insensitively. `args` appends in file order; 
 - A value beginning with `\` or `/` MUST be rejected.
 - A value whose first two characters are an ASCII drive letter and `:` is passed to the platform as written.
 - A relative value that contains a separator is resolved against the shim's current directory; that absolute path is launched.
-- A bare name -- a relative value with no separator -- is resolved by the shim, and the first match is launched:
+- A bare name, a relative value with no separator, is resolved by the shim, and the first match is launched:
   1. the shim's current directory, unless `NoDefaultCurrentDirectoryInExePath` is set to a non-empty value;
   2. each `PATH` directory, in order; empty entries are skipped and one pair of wrapping quotes is stripped.
   Within a directory, `<name>.com` is tried before `<name>.exe`; a name whose final component contains a dot is tried as written. Only an existing file matches.
   Both variables are read as the shim was started: `env:` overrides (§3.2) shape the target's environment, not this search.
 - The system and Windows directories, `PATHEXT`, and the shim's own directory are not searched. A bare name that is not found MUST be reported and exit 1; the shim MUST NOT fall back to a wider search.
 - An empty `path` is equivalent to a missing `path`.
+- Repeated `path` keys take their last value.
 
 A `.shim` file with no `path` MUST be rejected with a diagnostic and exit 1.
 
-#### `args`
+##### `args`
 
 A shim MUST support `args`. The field is optional in the file.
 
@@ -86,7 +132,7 @@ A shim MUST support `args`. The field is optional in the file.
 - `%VAR%` is not expanded in `args`; the child sees what it would have received from a direct command line.
 - An empty `args` value contributes nothing.
 
-### 2.4 Launch and exit
+#### 2.4 Launch and exit
 
 The shim MUST:
 
@@ -104,11 +150,11 @@ The shim SHOULD be able to handle paths longer than `MAX_PATH` where the platfor
 
 The shim MUST NOT terminate on a console control event that the child is meant to handle.
 
-### 2.5 Errors and exit codes
+#### 2.5 Errors and exit codes
 
 Diagnostics MUST go to stderr. A missing or malformed `.shim` and an internal failure exit 1; a non-fatal line error is reported and skipped. The target's exit code is forwarded exactly, and a successful launch produces no shim output. Diagnostic wording is not normative.
 
-### 2.6 Self-description
+#### 2.6 Self-description
 
 The canonical `shim.exe` MUST implement self-description for the unpaired case.
 
@@ -135,13 +181,13 @@ Features: [<feature> ...]
 
 If `shim.shim` exists or the shim name is not `shim`, normal shim behavior applies. If the paired file is missing but the argument is not one of the accepted forms, normal behavior applies and reports the missing file. If the paired file exists but cannot be read, normal error handling applies; the shim MUST NOT print self-description.
 
-## 3. Part 2 -- Optional features
+### 3. Optional features
 
-A shim MAY implement any subset of the features in this part. It MUST advertise exactly the set it implements in `Features:` (§4). A producer MUST NOT emit syntax for a feature the target shim does not advertise.
+A shim MAY implement any subset of the features in this part. It MUST advertise exactly the set it implements in `Features:` (§4). A shim provisioner MUST NOT emit syntax for a feature the target shim does not advertise.
 
 For `cwd` and environment values, `%VAR%` and `%~dp0` expand only when `expand` and `dp0` are advertised; otherwise they are literal.
 
-### 3.1 `cwd`
+#### 3.1 `cwd`
 
 **Token:** `cwd`
 
@@ -149,7 +195,7 @@ For `cwd` and environment values, `%VAR%` and `%~dp0` expand only when `expand` 
 
 The value sets the target's working directory. Wrapping double quotes are stripped. A relative value is resolved by the platform against the shim's current directory. The shim does not create the directory.
 
-### 3.2 `env`
+#### 3.2 `env`
 
 **Token:** `env`
 
@@ -159,7 +205,7 @@ The key names an environment variable and the value is its default. A default is
 
 Environment assignments are applied in file order; a later line observes the value set by an earlier line.
 
-#### 3.2.1 `env-force`
+##### 3.2.1 `env-force`
 
 **Token:** `env-force`
 
@@ -169,7 +215,7 @@ A force line always sets `NAME`, including an empty value. Wrapping double quote
 
 `PATH` normally has a value; use `env!:PATH` to replace or extend it. `env:PATH` is a default and normally does not apply.
 
-### 3.3 `elevate`
+#### 3.3 `elevate`
 
 **Token:** `elevate`
 
@@ -179,7 +225,7 @@ The value requests UAC elevation for the target. The ASCII case-insensitive valu
 
 An elevated launch goes through the platform's elevation API and may not establish the child-lifetime tie before the child starts. This is a known limitation; the shim still reports an elevation failure and exits 1.
 
-### 3.4 `expand`
+#### 3.4 `expand`
 
 **Token:** `expand`
 
@@ -187,7 +233,7 @@ When advertised, `%VAR%` expands in `path`, `cwd`, and environment-override valu
 
 If `expand` is not advertised, `%VAR%` is literal.
 
-### 3.5 `dp0`
+#### 3.5 `dp0`
 
 **Token:** `dp0`
 
@@ -200,7 +246,7 @@ When advertised, `%~dp0` expands to a directory with a trailing backslash, at ev
 
 If `dp0` is not advertised, `%~dp0` is literal.
 
-## 4. Capability advertisement
+### 4. Capability advertisement
 
 The second line of §2.6 is:
 
@@ -213,25 +259,42 @@ Features: <feature> [<feature> ...]
 - A token matches `[a-z][a-z0-9-]*`.
 - The line contains no duplicate token.
 - The line is present even when the set is empty; in that case it is exactly `Features:`.
-- Token order is not significant. Consumers MUST treat the line as a set.
+- Token order is not significant. Shim inspectors MUST treat the line as a set.
 - The recommended order is `cwd env env-force expand dp0 elevate`.
-- A consumer MUST ignore unknown tokens.
+- A shim inspector MUST ignore unknown tokens.
 - Adding a token is backward-compatible. Removing or renaming a token is a breaking change.
 - A shim MUST NOT advertise a feature it does not implement.
 
-`Features:` lists optional features only; Part 1 behavior is not repeated. UTF-8 decoding and exit-code forwarding are required; child-lifetime behavior and long-path support are SHOULD-level.
+`Features:` lists optional features only; required behavior is not repeated. UTF-8 decoding and exit-code forwarding are required; child-lifetime behavior and long-path support are SHOULD-level.
 
-## 5. Conformance
+### 5. Implementation conformance
 
-A shim conforms when it satisfies Part 1 and its `Features:` line accurately reflects Part 2.
+A shim implementation conforms when it satisfies required behavior and its `Features:` line accurately reflects the optional features it implements.
 
-The repository test suite is one executable check of this specification. See [test/README.md](test/README.md) for how to run it and for the behaviors it cannot reach. A shim may conform without using this suite if it satisfies the normative requirements.
+A test suite is provided to verify conformance with this specification. A shim implementation may conform without using this suite if it satisfies the normative requirements. See Appendix A for the test suite.
 
-## 6. Diagnostic metadata
+External implementations SHOULD state the `Spec-Version` they target.
+
+### 6. Diagnostic metadata
 
 A shim SHOULD carry a `VERSIONINFO` resource so an installed copy can be inspected without running it. When present:
 
 - `ProductVersion` MUST equal the `<version>` of §2.6; `FileVersion` MAY pad it to four parts.
 - `Comments` MUST equal the `Features:` line of §2.6 verbatim.
 
-A consumer MAY read the resource instead of running the shim. Omitting it still conforms; disagreeing with §2.6 does not.
+A shim inspector MAY read the resource instead of running the shim. Omitting it still conforms; disagreeing with §2.6 does not.
+
+### Appendix A: Test Suite
+
+The test suite is one executable check of this specification. See [test/README.md](test/README.md) for how to run it and for the behaviors it cannot reach.
+
+## Changelog
+
+- 2026-12-24: The entire specification has been reorganized to more closely resemble the Standards/RFC format.
+- 2026-11-19: Added behavior of resolving bare `path` entry. Spec-Version bumped to 1.2.
+- 2026-11-09: Added behavior of embedding diagnostic metadata. Spec-Version bumped to 1.1.
+- 2026-11-09: Initial version of the specification.
+
+## Copyright
+
+This document is explicitly CC0 1.0 Universal.
