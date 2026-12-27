@@ -66,6 +66,7 @@ const FILE_SHARE_READ: FILE_SHARE_MODE = 1;
 const FILE_SHARE_WRITE: FILE_SHARE_MODE = 2;
 
 const DIR_PLACEHOLDER: &str = "%~dp0";
+const SHIMDIR_PLACEHOLDER: &str = "%~shimdir%";
 
 #[derive(Default)]
 struct ShimInfo {
@@ -330,30 +331,35 @@ fn expand_env_vars(input: &str) -> String {
     }
 }
 
-fn index_of_ignore_case(hay: &str, needle: &str, from: usize) -> Option<usize> {
-    let h = hay.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() {
-        return if from <= h.len() { Some(from) } else { None };
-    }
-    if from >= h.len() || n.len() > h.len() - from {
-        return None;
-    }
-    h[from..]
-        .windows(n.len())
-        .position(|w| w.eq_ignore_ascii_case(n))
-        .map(|p| from + p)
-}
-
-fn normalize_args_str(args: &mut String, cur_dir: &str) {
-    let mut replacement = cur_dir.to_string();
-    if !replacement.ends_with('\\') && !replacement.ends_with('/') {
-        replacement.push('\\');
-    }
-    let mut pos = 0;
-    while let Some(p) = index_of_ignore_case(args, DIR_PLACEHOLDER, pos) {
-        args.replace_range(p..p + DIR_PLACEHOLDER.len(), &replacement);
-        pos = p + replacement.len();
+// `%~dp0` expands to `dir`; `%~shimdir%` expands to `shim_dir` when present.
+fn normalize_placeholders(value: &mut String, dir: &str, shim_dir: Option<&str>) {
+    let mut i = 0;
+    while i < value.len() {
+        if value.as_bytes()[i] == b'%' {
+            let matched = if value[i..]
+                .get(..DIR_PLACEHOLDER.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(DIR_PLACEHOLDER))
+            {
+                Some((DIR_PLACEHOLDER.len(), dir))
+            } else if let Some(shim) = shim_dir {
+                value[i..]
+                    .get(..SHIMDIR_PLACEHOLDER.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(SHIMDIR_PLACEHOLDER))
+                    .then_some((SHIMDIR_PLACEHOLDER.len(), shim))
+            } else {
+                None
+            };
+            if let Some((len, replacement)) = matched {
+                value.replace_range(i..i + len, replacement);
+                i += replacement.len();
+                if !replacement.ends_with(['\\', '/']) {
+                    value.insert(i, '\\');
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        i += 1;
     }
 }
 
@@ -839,7 +845,7 @@ fn parse_shim_info(cur_dir: &str, shim_path: &str, shim_wide: &[u16]) -> ShimInf
             continue;
         }
         let mut path_val = value.to_string();
-        normalize_args_str(&mut path_val, cur_dir);
+        normalize_placeholders(&mut path_val, cur_dir, None);
         let expanded = expand_and_strip_quotes(&path_val);
         resolved_target = resolve_target(&expanded);
         let resolved_str = resolved_target
@@ -856,17 +862,17 @@ fn parse_shim_info(cur_dir: &str, shim_path: &str, shim_wide: &[u16]) -> ShimInf
 
         if key.eq_ignore_ascii_case("path") {
             let mut path_val = value.to_string();
-            normalize_args_str(&mut path_val, cur_dir);
+            normalize_placeholders(&mut path_val, cur_dir, None);
             info.path = Some(expand_and_strip_quotes(&path_val));
         } else if key.eq_ignore_ascii_case("args") {
             let mut args_str = value.to_string();
-            normalize_args_str(&mut args_str, &target_dir);
+            normalize_placeholders(&mut args_str, &target_dir, Some(cur_dir));
             if !args_str.is_empty() {
                 info.args.extend(parse_args_from_cmdline(&args_str));
             }
         } else if key.eq_ignore_ascii_case("cwd") || key.eq_ignore_ascii_case("workdir") {
             let mut cwd_str = value.to_string();
-            normalize_args_str(&mut cwd_str, &target_dir);
+            normalize_placeholders(&mut cwd_str, &target_dir, Some(cur_dir));
             info.cwd = Some(expand_and_strip_quotes(&cwd_str));
         } else if key.eq_ignore_ascii_case("elevate") || key.eq_ignore_ascii_case("runas") {
             info.elevate = parse_bool(value);
@@ -884,7 +890,7 @@ fn parse_shim_info(cur_dir: &str, shim_path: &str, shim_wide: &[u16]) -> ShimInf
                     continue;
                 }
                 let mut env_val = value.to_string();
-                normalize_args_str(&mut env_val, &target_dir);
+                normalize_placeholders(&mut env_val, &target_dir, Some(cur_dir));
                 info.env
                     .push((name.to_string(), expand_and_strip_quotes(&env_val), false));
                 continue;
@@ -906,7 +912,7 @@ fn parse_shim_info(cur_dir: &str, shim_path: &str, shim_wide: &[u16]) -> ShimInf
                 continue;
             }
             let mut env_val = value.to_string();
-            normalize_args_str(&mut env_val, &target_dir);
+            normalize_placeholders(&mut env_val, &target_dir, Some(cur_dir));
             info.env
                 .push((name.to_string(), expand_and_strip_quotes(&env_val), true));
         }

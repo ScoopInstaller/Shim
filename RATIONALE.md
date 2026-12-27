@@ -117,7 +117,7 @@ Each of these was a real bug at least once.
 
 All `%VAR%` in a value expand when the file is read, against the environment the shim was started in. Every value therefore sees the same starting environment, which makes a shim file order-independent and means a value cannot reference a variable the shim itself defines. Expanding as each line was applied instead would make the file's meaning depend on line order. `args` is the exception: `%VAR%` is passed through unexpanded, so the child can expand it against the environment it actually receives.
 
-`%~dp0` is separate from `%VAR%`: it is expanded in `args` as well as in `path`, `cwd`, and environment values. In `path` it is the shim's own directory; everywhere else it is the target's directory.
+`%~dp0` is separate from `%VAR%`: it is expanded in `args` as well as in `path`, `cwd`, and environment values. In `path` it is the shim's own directory; everywhere else it is the target's directory. `%~shimdir%` lets those fields refer to files beside the shim even when `PATH` selects a different target.
 
 ## Errors
 
@@ -133,12 +133,12 @@ A syntax error in the shim file is fatal: the shim reports it, exits 1, and neve
 
 ```text
 shim <version> (<impl>)
-Features: cwd env env-force expand dp0 elevate
+Features: cwd env env-force expand dp0 shimdir elevate
 ```
 
 A single line would parse too, but the separate `Features:` line is easier to read and easier to extend without redefining the first line. It mirrors curl's `Features:` rather than inventing a compact grammar. The output is ASCII, one line per fact, stdout, exit 0.
 
-**Only optional features are advertised.** `utf8` and `exitcode` are required; child-lifetime behavior and `longpath` are SHOULD-level. None are feature branches. `path` and `args` are baseline. The feature list is the set of fields a producer could choose to emit: `cwd`, `env`, `env-force`, `expand`, `dp0`, `elevate`.
+**Only optional features are advertised.** `utf8` and `exitcode` are required; child-lifetime behavior and `longpath` are SHOULD-level. None are feature branches. `path` and `args` are baseline. The feature list is the set of fields a producer could choose to emit: `cwd`, `env`, `env-force`, `expand`, `dp0`, `shimdir`, `elevate`.
 
 `env:` is the default form: it fills an absent or empty value and leaves a user-provided value alone. `env!:` is the forced form. This lets a package manifest carry defaults without taking ownership of the user's environment.
 

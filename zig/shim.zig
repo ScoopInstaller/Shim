@@ -211,8 +211,6 @@ extern "kernel32" fn ExpandEnvironmentStringsW(lpSrc: [*:0]const WCHAR, lpDst: ?
 extern "kernel32" fn SetConsoleCtrlHandler(HandlerRoutine: HandlerRoutine, Add: BOOL) callconv(.winapi) BOOL;
 extern "kernel32" fn GetStartupInfoW(lpStartupInfo: *windows.STARTUPINFOW) callconv(.winapi) void;
 extern "kernel32" fn CompareStringOrdinal(lpString1: [*]const WCHAR, cchCount1: i32, lpString2: [*]const WCHAR, cchCount2: i32, bIgnoreCase: BOOL) callconv(.winapi) i32;
-extern "kernel32" fn FindStringOrdinal(dwFindStringOrdinalFlags: DWORD, lpStringSource: [*]const WCHAR, cchSource: i32, lpStringValue: [*]const WCHAR, cchValue: i32, bIgnoreCase: BOOL) callconv(.winapi) i32;
-const FIND_FROMSTART: DWORD = 0x00400000;
 const CSTR_EQUAL: i32 = 2;
 
 extern "kernel32" fn CreateProcessW(
@@ -388,55 +386,53 @@ fn stripPrefixIgnoreCase(s: []const WCHAR, prefix: []const WCHAR) []const WCHAR 
     return s[prefix.len..];
 }
 
-fn indexOfIgnoreCase(hay: []const WCHAR, needle: []const WCHAR, from: usize) ?usize {
-    if (needle.len == 0 or from >= hay.len) return null;
-    const idx = FindStringOrdinal(FIND_FROMSTART, hay.ptr + from, @intCast(hay.len - from), needle.ptr, @intCast(needle.len), .TRUE);
-    if (idx < 0) return null;
-    return from + @as(usize, @intCast(idx));
+// ASCII A-Z/a-z fold only: CompareStringOrdinal also folds characters like U+017F long s.
+fn asciiPrefix(s: []const WCHAR, lowerToken: []const WCHAR) bool {
+    if (s.len < lowerToken.len) return false;
+    for (lowerToken, 0..) |token_c, j| {
+        var c = s[j];
+        if (c >= 'A' and c <= 'Z') c += 32;
+        if (c != token_c) return false;
+    }
+    return true;
 }
 
-/// Number of `%~dp0` occurrences, scanned non-overlapping. Used to size buffers.
-fn countPlaceholder(s: []const WCHAR) usize {
-    const placeholder = w("%~dp0");
-    var n: usize = 0;
+/// Expand `%~dp0` to `dir` and, when `shimDir` is non-null, `%~shimdir%` to
+/// `shimDir`; each gets a trailing slash if missing. Inserted text is not rescanned.
+fn expandPlaceholder(allocator: std.mem.Allocator, value: []const WCHAR, dir: []const WCHAR, shimDir: ?[]const WCHAR) ![]const WCHAR {
+    if (std.mem.indexOfScalar(WCHAR, value, '%') == null) return value;
+
+    const dp0 = w("%~dp0");
+    const shimdir = w("%~shimdir%");
+    var out: std.ArrayListUnmanaged(WCHAR) = .empty;
+    try out.ensureTotalCapacity(allocator, value.len);
     var i: usize = 0;
-    while (indexOfIgnoreCase(s, placeholder, i)) |p| {
-        n += 1;
-        i = p + placeholder.len;
-    }
-    return n;
-}
-
-/// Copy `src` into `dest`, expanding every `%~dp0` to `curDir` + trailing slash.
-/// `dest` must be at least `src.len + countPlaceholder(src) * (curDir.len + 1)`. Returns the used length.
-fn normalizeArgs(dest: []WCHAR, src: []const WCHAR, curDir: []const WCHAR) usize {
-    const placeholder = w("%~dp0");
-    const needs_slash = curDir.len == 0 or
-        (curDir[curDir.len - 1] != '\\' and curDir[curDir.len - 1] != '/');
-
-    var out: usize = 0;
-    var r: usize = 0;
-    while (indexOfIgnoreCase(src, placeholder, r)) |p| {
-        @memcpy(dest[out .. out + (p - r)], src[r..p]);
-        out += p - r;
-        @memcpy(dest[out .. out + curDir.len], curDir);
-        out += curDir.len;
-        if (needs_slash) {
-            dest[out] = '\\';
-            out += 1;
+    while (i < value.len) {
+        if (value[i] == '%') {
+            var placeholder_len: usize = 0;
+            var replacement: ?[]const WCHAR = null;
+            if (asciiPrefix(value[i..], dp0)) {
+                placeholder_len = dp0.len;
+                replacement = dir;
+            } else if (shimDir) |sd| {
+                if (asciiPrefix(value[i..], shimdir)) {
+                    placeholder_len = shimdir.len;
+                    replacement = sd;
+                }
+            }
+            if (replacement) |r| {
+                try out.appendSlice(allocator, r);
+                if (r.len == 0 or (r[r.len - 1] != '\\' and r[r.len - 1] != '/')) {
+                    try out.append(allocator, '\\');
+                }
+                i += placeholder_len;
+                continue;
+            }
         }
-        r = p + placeholder.len;
+        try out.append(allocator, value[i]);
+        i += 1;
     }
-    @memcpy(dest[out .. out + (src.len - r)], src[r..]);
-    out += src.len - r;
-    return out;
-}
-
-/// Expand `%~dp0` in `value` against `dir`.
-fn expandPlaceholder(allocator: std.mem.Allocator, value: []const WCHAR, dir: []const WCHAR) ![]WCHAR {
-    const count = countPlaceholder(value);
-    const buf = try allocator.alloc(WCHAR, value.len + count * (dir.len + 1) + 1);
-    return buf[0..normalizeArgs(buf, value, dir)];
+    return try out.toOwnedSlice(allocator);
 }
 
 /// Windows CreateProcessW quoting rules.
@@ -1020,7 +1016,7 @@ fn getShimInfo(allocator: std.mem.Allocator) !ShimInfo {
     var resolvedTarget: ?[:0]WCHAR = null;
     for (lines.items) |l| {
         if (!eqlIgnoreCase(l.name, w("path"))) continue;
-        const ex = try expandPlaceholder(allocator, l.value, cur_dir);
+        const ex = try expandPlaceholder(allocator, l.value, cur_dir, null);
         const ex2 = try expandEnvVarsAndUnquote(allocator, ex);
         resolvedTarget = try resolveTarget(allocator, ex2);
         targetDir = try resolveAgainstBase(allocator, resolvedTarget orelse ex2, cur_dir);
@@ -1032,10 +1028,10 @@ fn getShimInfo(allocator: std.mem.Allocator) !ShimInfo {
         const value = l.value;
 
         if (eqlIgnoreCase(name, w("path"))) {
-            const ex2 = try expandPlaceholder(allocator, value, cur_dir);
+            const ex2 = try expandPlaceholder(allocator, value, cur_dir, null);
             info.path = try expandEnvVarsAndUnquote(allocator, ex2);
         } else if (eqlIgnoreCase(name, w("args"))) {
-            const expanded = try expandPlaceholder(allocator, value, targetDir);
+            const expanded = try expandPlaceholder(allocator, value, targetDir, cur_dir);
             if (expanded.len > 0) {
                 const args_z = try allocator.alloc(WCHAR, expanded.len + 1);
                 @memcpy(args_z[0..expanded.len], expanded);
@@ -1048,7 +1044,7 @@ fn getShimInfo(allocator: std.mem.Allocator) !ShimInfo {
         } else if (eqlIgnoreCase(name, w("cwd")) or
             eqlIgnoreCase(name, w("workdir")))
         {
-            const expanded = try expandPlaceholder(allocator, value, targetDir);
+            const expanded = try expandPlaceholder(allocator, value, targetDir, cur_dir);
             info.cwd = try expandEnvVarsAndUnquote(allocator, expanded);
         } else if (eqlIgnoreCase(name, w("elevate")) or
             eqlIgnoreCase(name, w("runas")))
@@ -1061,7 +1057,7 @@ fn getShimInfo(allocator: std.mem.Allocator) !ShimInfo {
                     writeError("Shim: empty variable name after 'env!:' in shim file\n");
                     continue;
                 }
-                const expanded = try expandPlaceholder(allocator, value, targetDir);
+                const expanded = try expandPlaceholder(allocator, value, targetDir, cur_dir);
                 try info.env.append(allocator, .{ .name = try allocator.dupe(WCHAR, force_name), .value = try expandEnvVarsAndUnquote(allocator, expanded), .is_default = false });
                 continue;
             }
@@ -1072,7 +1068,7 @@ fn getShimInfo(allocator: std.mem.Allocator) !ShimInfo {
                 writeError("Shim: empty variable name after 'env:' or 'env?:' in shim file\n");
                 continue;
             }
-            const expanded = try expandPlaceholder(allocator, value, targetDir);
+            const expanded = try expandPlaceholder(allocator, value, targetDir, cur_dir);
             try info.env.append(allocator, .{ .name = try allocator.dupe(WCHAR, env_name), .value = try expandEnvVarsAndUnquote(allocator, expanded), .is_default = true });
         }
     }

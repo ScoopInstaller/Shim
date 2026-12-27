@@ -4,9 +4,9 @@
 <tbody>
   <tr><td><b>Status</b></td><td>Normative</td></tr>
   <tr><td><b>Authors</b></td><td>Hsiao-nan Cheung (@niheaven), Chawye Hsu (@chawyehsu)</td></tr>
-  <tr><td><b>Spec-Version</b></td><td>1.2</td></tr>
+  <tr><td><b>Spec-Version</b></td><td>1.3</td></tr>
   <tr><td><b>Created</b></td><td>Nov 9, 2026</td></tr>
-  <tr><td><b>Updated</b></td><td>Dec 24, 2026</td></tr>
+  <tr><td><b>Updated</b></td><td>Dec 28, 2026</td></tr>
 </tbody>
 </table>
 
@@ -246,6 +246,12 @@ When advertised, `%~dp0` expands to a directory with a trailing backslash, at ev
 
 If `dp0` is not advertised, `%~dp0` is literal.
 
+#### 3.6 `shimdir`
+
+**Token:** `shimdir`
+
+When advertised, `%~shimdir%` expands to the shim's own directory with a trailing backslash in `args`, `cwd`, and environment values. Matching is ASCII case-insensitive. Both directory placeholders expand in one pass before `%VAR%`.
+
 ### 4. Capability advertisement
 
 The second line of §2.6 is:
@@ -260,7 +266,7 @@ Features: <feature> [<feature> ...]
 - The line contains no duplicate token.
 - The line is present even when the set is empty; in that case it is exactly `Features:`.
 - Token order is not significant. Shim inspectors MUST treat the line as a set.
-- The recommended order is `cwd env env-force expand dp0 elevate`.
+- The recommended order is `cwd env env-force expand dp0 shimdir elevate`.
 - A shim inspector MUST ignore unknown tokens.
 - Adding a token is backward-compatible. Removing or renaming a token is a breaking change.
 - A shim MUST NOT advertise a feature it does not implement.
@@ -290,6 +296,7 @@ The test suite is one executable check of this specification. See [test/README.m
 
 ## Changelog
 
+- 2026-12-28: Added `%~shimdir%`. Spec-Version bumped to 1.3.
 - 2026-12-24: The entire specification has been reorganized to more closely resemble the Standards/RFC format.
 - 2026-11-19: Added behavior of resolving bare `path` entry. Spec-Version bumped to 1.2.
 - 2026-11-09: Added behavior of embedding diagnostic metadata. Spec-Version bumped to 1.1.
