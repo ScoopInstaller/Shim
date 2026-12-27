@@ -10,21 +10,19 @@ Native C++ shim, statically linked, zero runtime dependencies. Supports x86, x64
 
 | Tool | Local dev | CI (GHA) |
 |------|-----------|----------|
-| **Zig 0.17.0** | Required | |
-| **MSBuild + VC++** | | Pre-installed on `windows-latest` |
-
-`build.ps1` auto-detects (`-Tool Auto`): with VS -> MSBuild; without -> Zig.
+| **Zig 0.17.0** | Default | Required |
+| **MSBuild + VC++ v145** | Optional (VS 2026) | |
 
 ## Build
 
 ```pwsh
 cd cpp
 
-# Single target (auto-detect tool)
+# Single target
 .\build.ps1 -Target x64
 
 # Explicit tool
-.\build.ps1 -Target x64 -Tool Zig
+.\build.ps1 -Target x64 -Tool MSBuild
 
 # All targets
 .\build.ps1
