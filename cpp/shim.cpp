@@ -44,6 +44,7 @@ BOOL WINAPI CtrlHandler(DWORD ctrlType) noexcept
 namespace {
 
 constexpr std::wstring_view c_dirPlaceholder = L"%~dp0"sv;
+constexpr std::wstring_view c_shimDirPlaceholder = L"%~shimdir%"sv;
 constexpr std::wstring_view c_pathPrefix = L"path"sv;
 constexpr std::wstring_view c_argsPrefix = L"args"sv;
 constexpr std::wstring_view c_cwdPrefix = L"cwd"sv;
@@ -267,33 +268,61 @@ void StripPrefixIgnoreCase(std::wstring_view& name, std::wstring_view prefix) no
         name.remove_prefix(prefix.size());
 }
 
-[[nodiscard]] size_t IFind(std::wstring_view hay, std::wstring_view needle, size_t from) noexcept
+// ASCII A-Z/a-z fold only: CompareStringOrdinal also folds characters like U+017F long s.
+[[nodiscard]] bool IAsciiPrefix(std::wstring_view s, std::wstring_view lowerToken) noexcept
 {
-    if (needle.empty() || from >= hay.size())
-        return std::wstring_view::npos;
-
-    const int idx =
-        FindStringOrdinal(FIND_FROMSTART, hay.data() + from, static_cast<int>(hay.size() - from), needle.data(), static_cast<int>(needle.size()), TRUE);
-    return idx < 0 ? std::wstring_view::npos : from + static_cast<size_t>(idx);
+    if (s.size() < lowerToken.size())
+        return false;
+    for (size_t i = 0; i < lowerToken.size(); ++i)
+    {
+        wchar_t c = s[i];
+        if (c >= L'A' && c <= L'Z')
+            c += 32;
+        if (c != lowerToken[i])
+            return false;
+    }
+    return true;
 }
 
-void NormalizeArgsInPlace(std::wstring& args, std::wstring_view curDir)
+// %~dp0 in batch always includes trailing backslash
+[[nodiscard]] std::wstring WithTrailingSeparator(std::wstring_view dir)
 {
-    auto pos = IFind(args, c_dirPlaceholder, 0);
-    if (pos == std::wstring::npos) [[likely]]
-        return;
-
-    // %~dp0 in batch always includes trailing backslash
-    std::wstring replacement(curDir);
-    if (replacement.empty() || (replacement.back() != L'\\' && replacement.back() != L'/'))
+    std::wstring result(dir);
+    if (result.empty() || (result.back() != L'\\' && result.back() != L'/'))
     {
-        replacement += L'\\';
+        result += L'\\';
     }
+    return result;
+}
 
-    while (pos != std::wstring::npos)
+// shimDir empty disables %~shimdir% expansion, leaving only %~dp0.
+void NormalizeArgsInPlace(std::wstring& args, std::wstring_view curDir, std::wstring_view shimDir = {})
+{
+    size_t pos = 0;
+    while ((pos = args.find(L'%', pos)) != std::wstring::npos)
     {
-        args.replace(pos, c_dirPlaceholder.size(), replacement);
-        pos = IFind(args, c_dirPlaceholder, pos + replacement.size());
+        const std::wstring_view rest(args.data() + pos, args.size() - pos);
+        std::wstring_view token;
+        std::wstring_view dir;
+        if (IAsciiPrefix(rest, c_dirPlaceholder))
+        {
+            token = c_dirPlaceholder;
+            dir = curDir;
+        }
+        else if (!shimDir.empty() && IAsciiPrefix(rest, c_shimDirPlaceholder))
+        {
+            token = c_shimDirPlaceholder;
+            dir = shimDir;
+        }
+        else
+        {
+            pos += 1;
+            continue;
+        }
+
+        const std::wstring replacement = WithTrailingSeparator(dir);
+        args.replace(pos, token.size(), replacement);
+        pos += replacement.size();
     }
 }
 
@@ -461,10 +490,7 @@ void NormalizeArgsInPlace(std::wstring& args, std::wstring_view curDir)
     WriteErrorSys(err);
 
     const size_t sep = toResolve.find_last_of(L"\\/");
-    std::wstring dir = (sep == std::wstring::npos) ? toResolve : toResolve.substr(0, sep);
-    if (dir.empty() || (dir.back() != L'\\' && dir.back() != L'/'))
-        dir += L'\\';
-    return dir;
+    return WithTrailingSeparator(std::wstring_view(toResolve).substr(0, sep));
 }
 
 // Returns the directory portion (trailing backslash) of the absolute form of `path`.
@@ -919,7 +945,7 @@ enum class LineKind
         else if (IEquals(name, c_argsPrefix))
         {
             std::wstring argsStr(value);
-            NormalizeArgsInPlace(argsStr, targetDir);
+            NormalizeArgsInPlace(argsStr, targetDir, curDir);
 
             if (!argsStr.empty())
             {
@@ -938,7 +964,7 @@ enum class LineKind
         else if (IEquals(name, c_cwdPrefix) || IEquals(name, c_workdirPrefix))
         {
             std::wstring cwdVal(value);
-            NormalizeArgsInPlace(cwdVal, targetDir);
+            NormalizeArgsInPlace(cwdVal, targetDir, curDir);
             info.cwd = ExpandAndUnquote(cwdVal);
         }
         else if (IEquals(name, c_elevatePrefix) || IEquals(name, c_runasPrefix))
@@ -958,7 +984,7 @@ enum class LineKind
                 }
 
                 std::wstring envVal(value);
-                NormalizeArgsInPlace(envVal, targetDir);
+                NormalizeArgsInPlace(envVal, targetDir, curDir);
                 info.env.push_back({std::wstring(forceName), ExpandAndUnquote(envVal), false});
                 continue;
             }
@@ -974,7 +1000,7 @@ enum class LineKind
             }
 
             std::wstring envVal(value);
-            NormalizeArgsInPlace(envVal, targetDir);
+            NormalizeArgsInPlace(envVal, targetDir, curDir);
             info.env.push_back({std::wstring(envName), ExpandAndUnquote(envVal), true});
         }
     }

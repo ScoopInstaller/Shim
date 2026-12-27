@@ -29,6 +29,7 @@ env!:PATH = %PATH%;%~dp0
 - `env:NAME` sets a default; an external value wins. `env?:NAME` is the same form.
 - `env!:NAME` forces a value. Use it for PATH changes or deliberate isolation.
 - `%~dp0` means the shim's directory in `path`, and the target's directory elsewhere.
+- `%~shimdir%` means the shim's directory in `args`, `cwd`, and environment values.
 
 The shim waits for the child and forwards its exit code. See [SPEC.md](SPEC.md) for the full format and rules.
 
@@ -42,7 +43,7 @@ An unpaired `shim.exe` can report itself:
 
 ```text
 shim <version> (<impl>)
-Features: cwd env env-force expand dp0 elevate
+Features: cwd env env-force expand dp0 shimdir elevate
 ```
 
 Only the canonical, unpaired `shim.exe` answers. A shim with a `.shim` file passes its arguments to the target.
@@ -58,10 +59,10 @@ An installed copy carries the same facts in its version resource, so it can be r
 | Implementation | `impl` | Build Tool |      x86 |      x64 |    arm64 |
 | -------------- | ------ | ---------- | -------: | -------: | -------: |
 | C#             | `cs`   | dotnet     |  25.5 KB |  25.0 KB |  25.0 KB |
-| C++            | `cpp`  | Zig        | 127.0 KB | 151.0 KB | 143.5 KB |
-| C++            | `cpp`  | MSBuild    | 130.0 KB | 153.5 KB | 133.5 KB |
-| Rust           | `rust` | Cargo      | 119.0 KB | 138.0 KB | 134.0 KB |
-| Zig            | `zig`  | Zig        |  91.0 KB |  78.0 KB |  27.5 KB |
+| C++            | `cpp`  | Zig        | 127.0 KB | 154.0 KB | 144.0 KB |
+| C++            | `cpp`  | MSBuild    | 131.5 KB | 152.0 KB | 149.5 KB |
+| Rust           | `rust` | Cargo      | 120.0 KB | 138.5 KB | 134.5 KB |
+| Zig            | `zig`  | Zig        |  91.0 KB |  78.5 KB |  27.5 KB |
 
 `impl` is the token reported by self-description. Sizes are the current build output.
 

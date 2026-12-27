@@ -942,6 +942,27 @@ try {
         param($r) $r.Output -match [regex]::Escape("Arg 0 is <$probeDir\>")
     }
 
+    Invoke-ResolveTest "Args distinguish the shim and target directories" "path = picker`nargs = args %~ShimDir%a %~dp0b %~shimdir%c" $emptyDir @{ PATH = $probeDir } {
+        param($r)
+        $r.Output.Contains("Arg 0 is <$shimDir\a>") -and $r.Output.Contains("Arg 1 is <$probeDir\b>") -and $r.Output.Contains("Arg 2 is <$shimDir\c>")
+    }
+
+    Invoke-ResolveTest "workdir resolves %~shimdir% beside the shim" "path = picker`nargs = cwd`nworkdir = %~shimdir%" $emptyDir @{ PATH = $probeDir } {
+        param($r) $r.ExitCode -eq 0 -and $r.Output.Trim() -eq $shimDir
+    }
+
+    $body = @'
+path = picker
+args = env SHIM_PAIR SHIM_DEFAULT
+env!:SHIM_PAIR = %~shimdir%%SUFFIX%;%~dp0
+env:SHIM_DEFAULT = %~shimdir%cfg
+'@
+    $vars = @{ PATH = $probeDir; SUFFIX = 'data'; SHIM_DEFAULT = '' }
+    Invoke-ResolveTest "Environment values expand %~shimdir% before %VAR%" $body $emptyDir $vars {
+        param($r)
+        $r.Output.Contains("SHIM_PAIR=$shimDir\data;$probeDir\") -and $r.Output.Contains("SHIM_DEFAULT=$shimDir\cfg")
+    }
+
     # A name that carries an extension is searched as written: .com/.exe are not appended.
     Invoke-ResolveTest "Bare path name with an extension is searched as written" "path = picker.exe`nargs = args" $emptyDir @{ PATH = $probeDir } {
         # Only picker.com exists on PATH; appending nothing must not turn picker.exe into a hit.
@@ -1159,7 +1180,7 @@ if (([Security.Principal.WindowsIdentity]::GetCurrent().Groups | ForEach-Object 
 
 $expectedVersion = Get-ShimVersion
 $expectedImpl = Get-ShimImpl
-$expectedFeatures = "cwd env env-force expand dp0 elevate"
+$expectedFeatures = "cwd env env-force expand dp0 shimdir elevate"
 
 function Invoke-SelfDescTest {
     $script:TestNumber++

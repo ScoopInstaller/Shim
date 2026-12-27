@@ -16,6 +16,8 @@ namespace Scoop
         const uint ERROR_FILE_NOT_FOUND = 2;
         const uint ERROR_PATH_NOT_FOUND = 3;
         const string SHIM_IMPL = "cs";
+        const string DP0_TOKEN = "%~dp0";
+        const string SHIMDIR_PLACEHOLDER = "%~shimdir%";
 
         // --- P/Invoke: Process ---
 
@@ -469,10 +471,7 @@ namespace Scoop
             ReportShimError($"Could not resolve path '{toResolve}'", err);
 
             int sep = Math.Max(toResolve.LastIndexOf('\\'), toResolve.LastIndexOf('/'));
-            string dir = sep < 0 ? toResolve : toResolve.Substring(0, sep);
-            if (dir.Length == 0 || (dir[dir.Length - 1] != '\\' && dir[dir.Length - 1] != '/'))
-                dir += "\\";
-            return dir;
+            return WithTrailingSeparator(sep < 0 ? toResolve : toResolve.Substring(0, sep));
         }
 
         static string ResolveAgainstBase(string path, string baseDir)
@@ -598,12 +597,12 @@ namespace Scoop
         }
 
         // Fold ASCII A-Z/a-z only: OrdinalIgnoreCase consults .NET's Unicode tables.
-        static bool IsAsciiEqual(string? a, string b)
+        static bool IsAsciiAt(string a, int offset, string b)
         {
-            if (a == null || a.Length != b.Length) return false;
-            for (int i = 0; i < a.Length; i++)
+            if (offset < 0 || offset + b.Length > a.Length) return false;
+            for (int i = 0; i < b.Length; i++)
             {
-                char x = a[i], y = b[i];
+                char x = a[offset + i], y = b[i];
                 if (x >= 'A' && x <= 'Z') x += (char)32;
                 if (y >= 'A' && y <= 'Z') y += (char)32;
                 if (x != y) return false;
@@ -611,35 +610,43 @@ namespace Scoop
             return true;
         }
 
-        static int IndexOfAsciiIgnoreCase(string hay, string needle, int from)
+        static bool IsAsciiEqual(string? a, string b)
         {
-            int last = hay.Length - needle.Length;
-            for (int i = from; i <= last; i++)
-            {
-                bool match = true;
-                for (int j = 0; j < needle.Length; j++)
-                {
-                    char h = hay[i + j];
-                    if (h >= 'A' && h <= 'Z') h += (char)32;
-                    if (h != needle[j]) { match = false; break; }
-                }
-                if (match) return i;
-            }
-            return -1;
+            return a != null && a.Length == b.Length && IsAsciiAt(a, 0, b);
         }
 
-        static string NormalizeArgs(string args, string curDir)
+        static string WithTrailingSeparator(string dir)
+        {
+            return dir.Length > 0 && (dir[dir.Length - 1] == '\\' || dir[dir.Length - 1] == '/') ? dir : dir + "\\";
+        }
+
+        static string NormalizeArgs(string args, string curDir, string? shimDir = null)
         {
             if (string.IsNullOrEmpty(args)) return args;
 
-            string replacement = curDir;
-            if (replacement.Length > 0 && replacement[replacement.Length - 1] != '\\' && replacement[replacement.Length - 1] != '/')
-                replacement += "\\";
-
             int pos = 0;
-            while ((pos = IndexOfAsciiIgnoreCase(args, "%~dp0", pos)) >= 0)
+            while ((pos = args.IndexOf('%', pos)) >= 0)
             {
-                args = args.Remove(pos, 5).Insert(pos, replacement);
+                string token;
+                string dir;
+                if (IsAsciiAt(args, pos, DP0_TOKEN))
+                {
+                    token = DP0_TOKEN;
+                    dir = curDir;
+                }
+                else if (shimDir != null && IsAsciiAt(args, pos, SHIMDIR_PLACEHOLDER))
+                {
+                    token = SHIMDIR_PLACEHOLDER;
+                    dir = shimDir;
+                }
+                else
+                {
+                    pos++;
+                    continue;
+                }
+
+                string replacement = WithTrailingSeparator(dir);
+                args = args.Remove(pos, token.Length).Insert(pos, replacement);
                 pos += replacement.Length;
             }
             return args;
@@ -989,13 +996,13 @@ namespace Scoop
                 }
                 else if (IsKey(key, "args"))
                 {
-                    string normalized = NormalizeArgs(value!, targetDir);
+                    string normalized = NormalizeArgs(value!, targetDir, dir);
                     if (!string.IsNullOrEmpty(normalized))
                         info.Args.AddRange(ParseArgsFromCmdLine(normalized));
                 }
                 else if (IsKey(key, "cwd") || IsKey(key, "workdir"))
                 {
-                    info.Cwd = ExpandAndUnquote(NormalizeArgs(value!, targetDir));
+                    info.Cwd = ExpandAndUnquote(NormalizeArgs(value!, targetDir, dir));
                 }
                 else if (IsKey(key, "elevate") || IsKey(key, "runas"))
                 {
@@ -1012,7 +1019,7 @@ namespace Scoop
                             continue;
                         }
                         info.Env.Add(new EnvAssignment(
-                            forceName, ExpandAndUnquote(NormalizeArgs(value!, targetDir)), false));
+                            forceName, ExpandAndUnquote(NormalizeArgs(value!, targetDir, dir)), false));
                         continue;
                     }
 
@@ -1023,7 +1030,7 @@ namespace Scoop
                         WriteErrorW("Shim: empty variable name after 'env:' or 'env?:' in shim file\n");
                         continue;
                     }
-                    info.Env.Add(new EnvAssignment(name, ExpandAndUnquote(NormalizeArgs(value!, targetDir)), true));
+                    info.Env.Add(new EnvAssignment(name, ExpandAndUnquote(NormalizeArgs(value!, targetDir, dir)), true));
                 }
             }
 
